@@ -46,6 +46,19 @@
       width: 100%;
     }
 
+    .check-option {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+
+    .check-option input {
+      width: auto;
+      margin: 0;
+    }
+
     .btn-group {
       display: flex;
       gap: 5px;
@@ -255,7 +268,7 @@
           <input id="filterMin" type="number" min="0" placeholder="Min MPG" />
         </div>
 
-        <div class="col-md-9 control-group">
+        <div class="col-md-4 control-group">
           <label>Include in Total:</label>
           <div class="btn-group" id="statsToggles">
             <button class="btn-toggle active" data-stat="fg">FG</button>
@@ -268,6 +281,17 @@
             <button class="btn-toggle active" data-stat="tov">TOV</button>
             <button class="btn-toggle active" data-stat="pts">PTS</button>
           </div>
+        </div>
+
+        <div class="col-md-2 control-group">
+          <label class="check-option">
+            <input id="capZScores" type="checkbox" checked autocomplete="off" />
+            Limit adjusted stats to ±3
+          </label>
+          <label class="check-option">
+            <input id="rookiesOnly" type="checkbox" autocomplete="off" />
+            Rookies only
+          </label>
         </div>
       </div>
     </div>
@@ -330,6 +354,7 @@
     let selectedNbaTeams = ['All'];
     let selectedFantasyTeams = ['All'];
     let selectedPositions = ['All'];
+    let rookieNames = new Set();
 
     async function loadCSV(url) {
       const res = await fetch(url, {
@@ -365,6 +390,21 @@
       }
       result.push(current.trim());
       return result;
+    }
+
+    async function loadRookies(url) {
+      const res = await fetch(url, { cache: 'no-store' });
+      if (!res.ok) throw new Error(`Could not load ${url} (${res.status})`);
+      const text = await res.text();
+
+      return new Set(text.split('\n')
+        .map(line => line.trim())
+        .filter(line => line)
+        .map(rookieKey));
+    }
+
+    function rookieKey(name) {
+      return normalizeName(name).toLowerCase();
     }
 
     function normalizeName(name) {
@@ -536,6 +576,8 @@
         eliteSds[stat] = std;
       });
 
+      const capZScores = document.getElementById('capZScores').checked;
+
       const final = withImpact.map(row => {
         const fga = Number(row.fga) || 0;
         const fta = Number(row.fta) || 0;
@@ -573,10 +615,12 @@
         result.tov = eliteSds.tov > 0 ? -((Number(row.tov) || 0) - eliteMeans.tov) / eliteSds.tov : 0;
         result.fg3m = eliteSds.fg3m > 0 ? ((Number(row.fg3m) || 0) - eliteMeans.fg3m) / eliteSds.fg3m : 0;
 
-        ['fg', 'ft', 'fg3m', 'reb', 'ast', 'stl', 'blk', 'tov', 'pts'].forEach(stat => {
-          if (result[stat] > 3) result[stat] = 3;
-          if (result[stat] < -3) result[stat] = -3;
-        });
+        if (capZScores) {
+          ['fg', 'ft', 'fg3m', 'reb', 'ast', 'stl', 'blk', 'tov', 'pts'].forEach(stat => {
+            if (result[stat] > 3) result[stat] = 3;
+            if (result[stat] < -3) result[stat] = -3;
+          });
+        }
 
         delete result.fg_impact;
         delete result.ft_impact;
@@ -705,6 +749,10 @@
       const minMin = document.getElementById('filterMin').value;
       if (minMin) {
         filtered = filtered.filter(r => r.min_pg >= Number(minMin));
+      }
+
+      if (document.getElementById('rookiesOnly').checked) {
+        filtered = filtered.filter(r => rookieNames.has(rookieKey(r.player_name)));
       }
 
       return filtered;
@@ -910,6 +958,16 @@
 
         rawStats = mergeFantasyData(rawStats, fantasyData);
 
+        // A missing rookies.txt only disables the rookie filter
+        try {
+          rookieNames = await loadRookies('rookies.txt');
+        } catch (e) {
+          console.warn(e);
+          const box = document.getElementById('rookiesOnly');
+          box.disabled = true;
+          box.parentElement.title = 'rookies.txt could not be loaded';
+        }
+
         populateFilters(rawStats);
 
         updateDisplay();
@@ -918,6 +976,8 @@
         document.getElementById('daysBack').addEventListener('change', updateDisplay);
         document.getElementById('filterGP').addEventListener('input', updateDisplay);
         document.getElementById('filterMin').addEventListener('input', updateDisplay);
+        document.getElementById('capZScores').addEventListener('change', updateDisplay);
+        document.getElementById('rookiesOnly').addEventListener('change', updateDisplay);
 
         document.querySelectorAll('.btn-group .btn-toggle[data-value]').forEach(btn => {
           btn.addEventListener('click', function () {
